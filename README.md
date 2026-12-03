@@ -41,6 +41,23 @@ When you open the app, each saved server is tested the way Android checks a Priv
 ## Switching back automatically
 Turn on **"Turn Private DNS back on automatically"** in the app's Options to have Private DNS switch back on after 5 minutes, 15 minutes, 30 minutes, 1, 6 or 24 hours (you choose) when you turn it off or to auto, e.g. to briefly get past an ad-blocking DNS. The tile shows when it will switch back (Android 10+). It is started by the tile, the server picker and the app's shortcuts, but not by other apps, so automations that turn Private DNS off are not undone. Turning Private DNS back on cancels it. To pick the time each time instead, long-press the tile and choose **Off for…**; this works whether or not the option is on. Android may run it a few minutes late, in which case it happens as soon as you open the quick settings or the app.
 
+## Turning off on chosen Wi-Fi networks
+Turn on **"Turn Private DNS off on chosen Wi-Fi networks"** in the app's Options and add networks under **"Choose Wi-Fi networks"** (the one you are on, or by name) to have Private DNS turned off while the device is on one of them, e.g. a home network that filters at the router and resolves local names. When the device leaves the network, Private DNS is turned back on with the server it had.
+
+- Only Private DNS that is on is turned off; off and auto are left alone.
+- If you turn Private DNS on yourself while on a listed network, it stays on until you leave that network. If you turn it off again there, it comes back when you leave.
+- Together with [switching back automatically](#switching-back-automatically): a switch-back that comes due while on a listed network waits until you leave it. If you leave before it is due, Private DNS stays off until then. "Off for…" used on a listed network turns Private DNS back on at its time or when you leave, whichever is later.
+- If the setting is changed outside the app while it is turned off this way (in the system settings, or by another app through this one), that change is kept.
+- Networks are recognised by name only, so any network with the same name counts.
+
+Android treats the name of the Wi-Fi network as location data. The option therefore needs the location permission set to **"Allow all the time"** (the app mostly isn't open when the network changes) and Location to be turned on; the app asks for it when you turn the option on. Only the network name is read, see the [privacy policy](PRIVACY.md). Whenever the name can't be read, the network counts as not listed, so Private DNS is on rather than off. With adb the permissions can also be granted like this:
+```
+./adb shell pm grant com.vorsk.privatednstoggle android.permission.ACCESS_FINE_LOCATION
+./adb shell pm grant com.vorsk.privatednstoggle android.permission.ACCESS_BACKGROUND_LOCATION
+```
+
+The app does not keep a service running for this and shows no notification. Android wakes it when Wi-Fi or mobile data comes into use, and it checks again whenever you open the quick settings or the app, after a restart, and about every 15 minutes while Private DNS is turned off this way and the device is awake. A change that Android doesn't report, such as going from one Wi-Fi network straight to another without mobile data in between, is therefore only noticed at the next of these checks.
+
 ## Shortcuts and automation
 Long-press the app icon (or add a shortcut from your launcher's widget/shortcut list) to get these actions:
 

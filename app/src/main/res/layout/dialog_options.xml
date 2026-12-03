@@ -114,6 +114,46 @@
         app:selectionRequired="true"
         app:singleSelection="true" />
 
+    <com.google.android.material.divider.MaterialDivider
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginVertical="5dp" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/wifiRuleSwitch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
+        android:maxWidth="320dp"
+        android:text="@string/wifi_rule_setting"
+        android:textSize="16sp" />
+
+    <!-- Shown while the rule is on but the Wi-Fi name can't be read; opens the settings to fix it -->
+    <TextView
+        android:id="@+id/wifiRuleWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:background="?attr/selectableItemBackground"
+        android:minHeight="48dp"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="4dp"
+        android:textColor="?attr/colorError"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/wifiRuleNetworksButton"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="8dp"
+        android:text="@string/wifi_rule_networks_button" />
+
 </LinearLayout>
 
 </ScrollView>

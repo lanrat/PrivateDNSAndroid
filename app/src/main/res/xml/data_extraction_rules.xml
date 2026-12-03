@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Backup rules for Android 12 and higher (android:dataExtractionRules).
-     A pending automatic switch back to Private DNS only makes sense on this device. -->
+     A pending automatic switch back to Private DNS and what the Wi-Fi rule holds off only
+     make sense on this device. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="auto_revert_state.xml" />
+        <exclude domain="sharedpref" path="network_rule_state.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="auto_revert_state.xml" />
+        <exclude domain="sharedpref" path="network_rule_state.xml" />
     </device-transfer>
 </data-extraction-rules>

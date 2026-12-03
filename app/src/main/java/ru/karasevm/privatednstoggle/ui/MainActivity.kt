@@ -101,9 +101,10 @@ class MainActivity : AppCompatActivity(), AddServerDialogFragment.NoticeDialogLi
 
     override fun onResume() {
         super.onResume()
-        // Run a switch-back whose alarm was delayed
+        // Run a switch-back whose alarm was delayed, and apply the Wi-Fi rule to a network
+        // change that was missed
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { app.dnsController.runDueSwitchBack() }
+            withContext(Dispatchers.IO) { app.dnsController.reconcile() }
                 ?.let { showSwitchedBackToast(it) }
         }
     }

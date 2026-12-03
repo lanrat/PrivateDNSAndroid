@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -15,13 +16,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import ru.karasevm.privatednstoggle.Device
 import ru.karasevm.privatednstoggle.PrivateDnsSettingsRule
+import ru.karasevm.privatednstoggle.app
 import ru.karasevm.privatednstoggle.data.DnsServerRepository
 import ru.karasevm.privatednstoggle.data.database.DnsServerRoomDatabase
 import ru.karasevm.privatednstoggle.model.DnsServer
 import ru.karasevm.privatednstoggle.service.AutoRevertReceiver
+import ru.karasevm.privatednstoggle.service.NetworkChangeReceiver
 import ru.karasevm.privatednstoggle.util.AppPreferences
 import ru.karasevm.privatednstoggle.util.AutoRevert
 import ru.karasevm.privatednstoggle.util.DnsSetting
+import ru.karasevm.privatednstoggle.util.NetworkRule
 import ru.karasevm.privatednstoggle.util.PrivateDNSUtils
 
 /** DnsController writing the real system setting, with the real alarm scheduler */
@@ -38,13 +42,23 @@ class DnsControllerInstrumentedTest {
         override var allowExternalControl = false
         override var autoRevertEnabled = false
         override var autoRevertMinutes = AutoRevert.DEFAULT_MINUTES
+        override var wifiRuleEnabled = false
+        override var wifiRuleNetworks = emptySet<String>()
     }
     private val scheduler = AlarmSwitchBackScheduler(Device.context)
+
+    // The Wi-Fi rule with the real state file; the network the device is on is made up, and
+    // nothing watches the network, so the app's own receiver can't get in between
+    private var ssid: String? = null
+    private val ruleStore = PrefsNetworkRuleStore(Device.context)
     private val controller = DnsController(
         AndroidSystemDnsSettings(Device.context),
         DnsServerRepository(database.dnsServerDao()),
         preferences,
         scheduler,
+        { ssid },
+        ruleStore,
+        { _, _ -> },
     )
 
     @Before
@@ -54,11 +68,13 @@ class DnsControllerInstrumentedTest {
         )
         Device.setPrivateDns("off", "dns.google")
         scheduler.cancel()
+        ruleStore.write(NetworkRule.State())
     }
 
     @After
     fun tearDown() {
         scheduler.cancel()
+        ruleStore.write(NetworkRule.State())
         database.close()
     }
 
@@ -115,6 +131,78 @@ class DnsControllerInstrumentedTest {
         assertTrue(Device.waitUntil(30_000) { Device.privateDnsMode() == "hostname" })
         assertEquals("one.one.one.one", Device.privateDnsSpecifier())
         assertNull(scheduler.pending())
+    }
+
+    @Test
+    fun wifiRuleTurnsPrivateDnsOffOnAListedNetworkAndBackOnAfterIt() {
+        preferences.wifiRuleEnabled = true
+        preferences.wifiRuleNetworks = setOf("Home")
+        Device.setPrivateDns("hostname", "one.one.one.one")
+
+        ssid = "Home"
+        assertNull(controller.reconcile())
+
+        assertEquals("off", Device.privateDnsMode())
+        assertTrue(controller.heldOffByNetwork())
+        // Kept across process death
+        assertEquals("one.one.one.one", PrefsNetworkRuleStore(Device.context).read().heldProvider)
+
+        ssid = null
+        assertEquals(DnsSetting(PrivateDNSUtils.DNS_MODE_PRIVATE, "one.one.one.one"), controller.reconcile())
+
+        assertEquals("hostname", Device.privateDnsMode())
+        assertEquals("one.one.one.one", Device.privateDnsSpecifier())
+        assertFalse(controller.heldOffByNetwork())
+    }
+
+    @Test
+    fun watchingTheNetworkArmsRequestsThatAreNotDeliveredRightAway() {
+        // The app's own watcher: the receiver reports deliveries to that one
+        val watcher = Device.context.app.networkWatcher
+        val deliveredBefore = watcher.delivered
+        try {
+            watcher.update(watching = true, holding = true)
+
+            assertTrue(
+                "re-check alarm missing",
+                Device.shell("dumpsys alarm").contains(NetworkChangeReceiver.ACTION_RECHECK)
+            )
+            // Only the request for the kind of network that is not in use is armed. If it
+            // were delivered at once, the app would be woken over and over.
+            assertFalse(
+                "a network request was delivered right after it was armed",
+                Device.waitUntil(5_000) { watcher.delivered > deliveredBefore }
+            )
+        } finally {
+            watcher.update(watching = false, holding = false)
+        }
+    }
+
+    @Test
+    fun networkChangeReceiverAppliesTheRule() {
+        // The app's own controller: the receiver uses that one. The rule is off there, so it
+        // only has to put back what is held off.
+        PrefsNetworkRuleStore(Device.context)
+            .write(NetworkRule.State(heldProvider = "one.one.one.one", heldMode = "off"))
+
+        // What a delivered network request looks like
+        Device.context.sendBroadcast(
+            Intent(Device.context, NetworkChangeReceiver::class.java)
+                .setAction(NetworkChangeReceiver.ACTION_CELLULAR_AVAILABLE)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        )
+
+        assertTrue(Device.waitUntil(30_000) { Device.privateDnsMode() == "hostname" })
+        assertEquals("one.one.one.one", Device.privateDnsSpecifier())
+    }
+
+    @Test
+    fun readingTheWifiNameNeverThrows() {
+        // Whatever the emulator's network and the permissions are: a name or null
+        val source = AndroidWifiNetworkSource(Device.context)
+        source.currentSsid()
+        source.isLocationEnabled()
+        source.hasPermission()
     }
 
     @Test
