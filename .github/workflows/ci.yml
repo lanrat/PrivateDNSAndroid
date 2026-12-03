@@ -50,6 +50,50 @@ jobs:
       - name: Lint
         run: ./gradlew lintDebug
 
+      # Signs the release APK with the release key, so that a branch can be tried on a device
+      # that has a released version installed: it installs as an update of it. Needs the
+      # secrets listed in release.yml; where they aren't available (forks, Dependabot) this is
+      # skipped. Not for pull requests, as the push to the branch already signs. Runs after
+      # the tests and lint, so only builds that pass them are signed.
+      - name: Sign release APK
+        id: sign
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::notice::No signing key available, the release APK stays unsigned"
+            exit 0
+          fi
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          # e.g. 1.13.0-4-gabc1234 on a commit after the v1.13.0 tag (see app/build.gradle.kts)
+          version=$("$build_tools/aapt2" dump badging "$unsigned" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          apk="PrivateDNSQuickToggle-v$version.apk"
+          mkdir signed
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          "$build_tools/apksigner" sign \
+            --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
+            --v4-signing-enabled false \
+            --out "signed/$apk" "$unsigned"
+          "$build_tools/apksigner" verify --print-certs "signed/$apk"
+          (cd signed && sha256sum "$apk" > "$apk.sha256")
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK
+        if: steps.sign.outputs.apk != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-apk
+          path: signed/
+          if-no-files-found: error
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v7
