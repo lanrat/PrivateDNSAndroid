@@ -127,9 +127,13 @@
             android:name=".service.NetworkChangeReceiver"
             android:exported="false">
             <intent-filter>
+                <action android:name="ru.karasevm.privatednstoggle.action.NETWORK_RECHECK" />
+            </intent-filter>
+            <!-- Each network request has its number as data, see AndroidNetworkWatcher -->
+            <intent-filter>
                 <action android:name="ru.karasevm.privatednstoggle.action.WIFI_AVAILABLE" />
                 <action android:name="ru.karasevm.privatednstoggle.action.CELLULAR_AVAILABLE" />
-                <action android:name="ru.karasevm.privatednstoggle.action.NETWORK_RECHECK" />
+                <data android:scheme="privatednstoggle-request" />
             </intent-filter>
         </receiver>
 

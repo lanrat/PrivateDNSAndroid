@@ -24,7 +24,7 @@ class NetworkChangeReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (action in NETWORK_ACTIONS) context.app.networkWatcher.noteDelivered(action)
+                if (action in NETWORK_ACTIONS) context.app.networkWatcher.noteDelivered(action, intent.data)
                 // Also arms the watcher again
                 context.app.dnsController.reconcile()?.let { context.showSwitchedBackToast(it) }
             } finally {
@@ -46,5 +46,11 @@ class NetworkChangeReceiver : BroadcastReceiver() {
         const val ACTION_RECHECK = "ru.karasevm.privatednstoggle.action.NETWORK_RECHECK"
 
         val NETWORK_ACTIONS = listOf(ACTION_WIFI_AVAILABLE, ACTION_CELLULAR_AVAILABLE)
+
+        /**
+         * Scheme of the data of the network actions' intents: the number of the request,
+         * which makes every request's intent different from the ones before it
+         */
+        const val REQUEST_SCHEME = "privatednstoggle-request"
     }
 }

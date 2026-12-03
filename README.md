@@ -56,7 +56,7 @@ Android treats the name of the Wi-Fi network as location data. The option theref
 ./adb shell pm grant com.vorsk.privatednstoggle android.permission.ACCESS_BACKGROUND_LOCATION
 ```
 
-The app does not keep a service running for this and shows no notification. Android wakes it when Wi-Fi or mobile data comes into use, and it checks again whenever you open the quick settings or the app, after a restart, and about every 15 minutes while Private DNS is turned off this way and the device is awake. A change that Android doesn't report, such as going from one Wi-Fi network straight to another without mobile data in between, is therefore only noticed at the next of these checks.
+The app does not keep a service running for this and shows no notification. Android wakes it when Wi-Fi or mobile data comes into use, and it checks again whenever you open the quick settings or the app, after a restart, and about every 15 minutes while Private DNS is turned off this way and the device is awake. A change that Android doesn't report this way, such as going from one Wi-Fi network straight to another without mobile data in between, is therefore only noticed at the next of these checks.
 
 ## Shortcuts and automation
 Long-press the app icon (or add a shortcut from your launcher's widget/shortcut list) to get these actions:

@@ -1,6 +1,7 @@
 package ru.karasevm.privatednstoggle.dns
 
 import android.content.Intent
+import android.net.Uri
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -189,6 +190,7 @@ class DnsControllerInstrumentedTest {
         Device.context.sendBroadcast(
             Intent(Device.context, NetworkChangeReceiver::class.java)
                 .setAction(NetworkChangeReceiver.ACTION_CELLULAR_AVAILABLE)
+                .setData(Uri.fromParts(NetworkChangeReceiver.REQUEST_SCHEME, "0", null))
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         )
 

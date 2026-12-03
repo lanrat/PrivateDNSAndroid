@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Backup rules for Android 11 and lower (android:fullBackupContent).
-     A pending automatic switch back to Private DNS and what the Wi-Fi rule holds off only
-     make sense on this device. -->
+     A pending automatic switch back to Private DNS, what the Wi-Fi rule holds off and
+     its network requests only make sense on this device. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="auto_revert_state.xml" />
     <exclude domain="sharedpref" path="network_rule_state.xml" />
+    <exclude domain="sharedpref" path="network_watch_state.xml" />
 </full-backup-content>
