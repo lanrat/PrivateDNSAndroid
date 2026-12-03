@@ -1,6 +1,8 @@
 package ru.karasevm.privatednstoggle.dns
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -157,25 +160,52 @@ class DnsControllerInstrumentedTest {
     }
 
     @Test
-    fun watchingTheNetworkArmsRequestsThatAreNotDeliveredRightAway() {
+    fun mobileDataTakingOverFromWifiWakesTheApp() {
+        val connectivity = Device.context.getSystemService(ConnectivityManager::class.java)
+        fun onWifi() = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        @Suppress("DEPRECATION")
+        val hasMobileData = connectivity.allNetworks.any {
+            connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        }
+        // The emulator has both, and uses Wi-Fi once that is validated
+        assumeTrue("needs mobile data", hasMobileData)
+        assumeTrue("needs Wi-Fi in use", Device.waitUntil(60_000) { onWifi() })
         // The app's own watcher: the receiver reports deliveries to that one
         val watcher = Device.context.app.networkWatcher
-        val deliveredBefore = watcher.delivered
+        val action = NetworkChangeReceiver.ACTION_CELLULAR_AVAILABLE
         try {
-            watcher.update(watching = true, holding = true)
-
+            // Mobile data that was in use until a moment ago still counts as in use for half
+            // a minute, during which the request can't be armed. In the app an alarm tries
+            // again; here that would take too long.
+            assertTrue(
+                "the request for mobile data could not be armed while on Wi-Fi",
+                Device.waitUntil(90_000) {
+                    watcher.update(watching = true, holding = true)
+                    watcher.isArmed(action)
+                }
+            )
             assertTrue(
                 "re-check alarm missing",
                 Device.shell("dumpsys alarm").contains(NetworkChangeReceiver.ACTION_RECHECK)
             )
-            // Only the request for the kind of network that is not in use is armed. If it
-            // were delivered at once, the app would be woken over and over.
-            assertFalse(
-                "a network request was delivered right after it was armed",
-                Device.waitUntil(5_000) { watcher.delivered > deliveredBefore }
+            val deliveredBefore = watcher.delivered
+
+            // Not delivered while Wi-Fi stays in use, or the app would be woken over and over
+            val deliveredEarly = Device.waitUntil(3_000) { watcher.delivered > deliveredBefore }
+            assertFalse("the request was delivered although Wi-Fi is still in use", deliveredEarly && onWifi())
+
+            Device.shell("svc wifi disable")
+
+            assertTrue(
+                "mobile data taking over was not delivered",
+                Device.waitUntil(90_000) { watcher.delivered > deliveredBefore }
             )
+            assertFalse(watcher.isArmed(action))
         } finally {
             watcher.update(watching = false, holding = false)
+            Device.shell("svc wifi enable")
+            Device.waitUntil(60_000) { onWifi() }
         }
     }
 

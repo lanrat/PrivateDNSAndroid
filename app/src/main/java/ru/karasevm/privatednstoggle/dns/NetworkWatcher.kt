@@ -1,6 +1,5 @@
 package ru.karasevm.privatednstoggle.dns
 
-import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -38,6 +37,8 @@ fun interface NetworkWatcher {
  *    A request that is already satisfied is delivered right away, so after every check only
  *    the request for the kind of network the device is *not* using is armed: on Wi-Fi the one
  *    for mobile data, which is delivered when mobile data takes over.
+ *  - A network the device just stopped using still counts as in use for about half a minute.
+ *    A request that can't be armed for that reason is tried again by an alarm.
  *  - While Private DNS is held off, a repeating alarm that checks again about every 15
  *    minutes while the device is awake, for what the requests miss, e.g. going from one Wi-Fi
  *    network straight to another.
@@ -64,6 +65,10 @@ class AndroidNetworkWatcher(
     private var watching: Boolean? = null
     private var rechecking: Boolean? = null
 
+    /** When the alarm that tries arming again is due (elapsed time), null if none is set */
+    private var retryAt: Long? = null
+    private var retries = 0
+
     /** Actions whose last request this process armed and hasn't seen delivered */
     private val armed = mutableSetOf<String>()
     private val deliveries = mutableMapOf<String, Delivery>()
@@ -86,9 +91,14 @@ class AndroidNetworkWatcher(
                 release(action, numbers.getLong(action, 0L))
                 armed -= action
             }
+            setRetry(false)
         }
         setRecheck(watching && holding)
     }
+
+    /** Whether the request for [action] is armed and wasn't delivered yet, for tests */
+    @Synchronized
+    fun isArmed(action: String) = action in armed
 
     /**
      * Records that the request with the intent [action] and [data] was delivered. A request
@@ -111,38 +121,51 @@ class AndroidNetworkWatcher(
         val active = runCatching {
             connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
         }.getOrNull()
-        arm(
-            NetworkChangeReceiver.ACTION_WIFI_AVAILABLE,
-            NetworkCapabilities.TRANSPORT_WIFI,
-            inUse = active?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        )
-        arm(
-            NetworkChangeReceiver.ACTION_CELLULAR_AVAILABLE,
-            NetworkCapabilities.TRANSPORT_CELLULAR,
-            inUse = active?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        )
+        var retry = false
+        for ((action, transport) in REQUESTS) {
+            // One this process armed that wasn't delivered yet is left in place
+            if (action in armed) continue
+            if (inUse(transport)) {
+                // Would be delivered right away. If it is the kind of network the device is
+                // on, the request isn't needed now. Otherwise the network was in use until a
+                // moment ago, or another app keeps it in use: try again later.
+                if (active?.hasTransport(transport) != true) retry = true
+                continue
+            }
+            val delivery = deliveries[action]
+            if (delivery != null && delivery.rapid >= MAX_RAPID && elapsed() - delivery.last < BACKOFF_MS) {
+                Log.w(TAG, "arm: $action keeps being delivered, leaving it for now")
+                retry = true
+                continue
+            }
+            arm(action, transport)
+        }
+        setRetry(retry)
     }
 
-    // NET_CAPABILITY_FOREGROUND is not in the public SDK's list of capabilities
-    @SuppressLint("WrongConstant")
-    private fun arm(action: String, transport: Int, inUse: Boolean) {
-        // A request for the kind of network in use would be delivered right away. One armed
-        // earlier is left in place, as is one this process armed that wasn't delivered yet.
-        if (inUse || action in armed) return
-        val delivery = deliveries[action]
-        if (delivery != null && delivery.rapid >= MAX_RAPID && elapsed() - delivery.last < BACKOFF_MS) {
-            Log.w(TAG, "arm: $action keeps being delivered, leaving it for now")
-            return
+    /** Whether a network that the request for [transport] would match is in use right now */
+    private fun inUse(transport: Int): Boolean = runCatching {
+        // Deprecated in favour of callbacks, which can't be asked at a given moment
+        @Suppress("DEPRECATION")
+        connectivityManager.allNetworks.any { network ->
+            val capabilities = connectivityManager.getNetworkCapabilities(network)
+            capabilities != null && capabilities.hasTransport(transport) &&
+                REQUIRED.all { capabilities.hasCapability(it) }
         }
+    }.getOrDefault(false)
+
+    private fun request(transport: Int): NetworkRequest {
+        val builder = NetworkRequest.Builder().addTransportType(transport)
+        // The builder already asks for all but the first two of these
+        REQUIRED.forEach { builder.addCapability(it) }
+        return builder.build()
+    }
+
+    private fun arm(action: String, transport: Int) {
         val previous = numbers.getLong(action, 0L)
         val number = previous + 1
-        val request = NetworkRequest.Builder()
-            .addTransportType(transport)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NET_CAPABILITY_FOREGROUND)
-            .build()
         try {
-            connectivityManager.registerNetworkCallback(request, requestIntent(action, number))
+            connectivityManager.registerNetworkCallback(request(transport), requestIntent(action, number))
         } catch (e: RuntimeException) {
             Log.w(TAG, "arm: could not register $action", e)
             return
@@ -150,6 +173,40 @@ class AndroidNetworkWatcher(
         numbers.edit { putLong(action, number) }
         armed += action
         release(action, previous)
+    }
+
+    /**
+     * Sets or cancels the alarm that tries to arm the requests again: soon the first time, as
+     * a network usually only counts as in use for half a minute longer, then at long intervals.
+     */
+    private fun setRetry(wanted: Boolean) {
+        val intent = PendingIntent.getBroadcast(
+            context,
+            REQUEST_RETRY,
+            receiverIntent(NetworkChangeReceiver.ACTION_RECHECK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        if (!wanted) {
+            if (retryAt != null) alarmManager.cancel(intent)
+            retryAt = null
+            retries = 0
+            return
+        }
+        val now = elapsed()
+        val pendingAt = retryAt
+        if (pendingAt != null && now < pendingAt) return
+        val first = retries == 0
+        retries++
+        val at = now + if (first) FIRST_RETRY_MS else AlarmManager.INTERVAL_FIFTEEN_MINUTES
+        retryAt = at
+        // The first one may wake the device: leaving right after arriving should be noticed.
+        // Android may deliver either several minutes late.
+        alarmManager.setWindow(
+            if (first) AlarmManager.ELAPSED_REALTIME_WAKEUP else AlarmManager.ELAPSED_REALTIME,
+            at,
+            RETRY_WINDOW_MS,
+            intent
+        )
     }
 
     /** Releases the request with this number, if there still is one, and its intent */
@@ -165,7 +222,7 @@ class AndroidNetworkWatcher(
         rechecking = wanted
         val intent = PendingIntent.getBroadcast(
             context,
-            0,
+            REQUEST_RECHECK,
             receiverIntent(NetworkChangeReceiver.ACTION_RECHECK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -210,8 +267,31 @@ class AndroidNetworkWatcher(
          */
         private const val NET_CAPABILITY_FOREGROUND = 19
 
+        /** What a network must have to satisfy a request */
+        private val REQUIRED = listOf(
+            NET_CAPABILITY_FOREGROUND,
+            NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED,
+            NetworkCapabilities.NET_CAPABILITY_TRUSTED,
+            NetworkCapabilities.NET_CAPABILITY_NOT_VPN,
+        )
+
+        /** The requests: the action each is delivered with and the kind of network it is for */
+        private val REQUESTS = listOf(
+            NetworkChangeReceiver.ACTION_WIFI_AVAILABLE to NetworkCapabilities.TRANSPORT_WIFI,
+            NetworkChangeReceiver.ACTION_CELLULAR_AVAILABLE to NetworkCapabilities.TRANSPORT_CELLULAR,
+        )
+
         // Excluded from backups in res/xml/backup_rules.xml and data_extraction_rules.xml
         private const val STATE_PREFS = "network_watch_state"
+
+        // Request codes of the two alarms, which share the receiver and the action
+        private const val REQUEST_RECHECK = 0
+        private const val REQUEST_RETRY = 1
+
+        /** A little longer than a network counts as in use after the device stopped using it */
+        private const val FIRST_RETRY_MS = 40_000L
+        private const val RETRY_WINDOW_MS = 60_000L
 
         /** Deliveries closer together than this count as "right after arming" */
         private const val RAPID_MS = 10_000L

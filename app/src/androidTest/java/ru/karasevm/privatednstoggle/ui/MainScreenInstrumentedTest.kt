@@ -11,6 +11,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -67,11 +68,13 @@ class MainScreenInstrumentedTest {
         val done = Device.waitUntil(45_000) {
             countWithDescription("Working") >= 2 && countWithDescription("Not working") >= 1
         }
-        assertTrue(
+        if (done) return
+        // Only read for the message: the list may change meanwhile, which makes reading throw
+        val shown = runCatching {
             "statuses: ${device.findObjects(By.res(Device.packageName, "statusIcon")).map { it.contentDescription }}" +
-                ", descriptions: ${device.findObjects(By.descContains(" ")).map { it.contentDescription }}",
-            done
-        )
+                ", descriptions: ${device.findObjects(By.descContains(" ")).map { it.contentDescription }}"
+        }.getOrElse { "could not be read: $it" }
+        fail(shown)
     }
 
     @Test
