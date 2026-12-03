@@ -6,6 +6,7 @@ import ru.karasevm.privatednstoggle.data.DnsServerRepository
 import ru.karasevm.privatednstoggle.util.AppPreferences
 import ru.karasevm.privatednstoggle.util.AutoRevert
 import ru.karasevm.privatednstoggle.util.DnsSetting
+import ru.karasevm.privatednstoggle.util.NetworkRule
 import ru.karasevm.privatednstoggle.util.PrivateDNSUtils
 import ru.karasevm.privatednstoggle.util.ShortcutActions
 
@@ -30,11 +31,13 @@ sealed interface DnsChange {
 
 /**
  * Makes all changes to the system Private DNS setting: the tile, the shortcuts, the server
- * picker and the timed switch-back (upstream #59) go through here.
+ * picker, the timed switch-back (upstream #59) and the Wi-Fi rule ([NetworkRule]) go through
+ * here.
  *
  * Every change reads the current setting, writes the new one and updates the pending
- * switch-back under one lock, so a switch-back that comes due can't interleave with a tap and
- * undo it. The UI decides how to report the returned [DnsChange].
+ * switch-back and what the Wi-Fi rule remembers under one lock, so a switch-back that comes
+ * due or a network change can't interleave with a tap and undo it. The UI decides how to
+ * report the returned [DnsChange].
  *
  * The dependencies are interfaces, so this is tested on the JVM with fakes.
  */
@@ -43,6 +46,9 @@ class DnsController(
     private val repository: DnsServerRepository,
     private val preferences: AppPreferences,
     private val switchBack: SwitchBackScheduler,
+    private val wifi: WifiNetworkSource,
+    private val ruleStore: NetworkRuleStore,
+    private val watcher: NetworkWatcher,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
@@ -82,8 +88,11 @@ class DnsController(
         synchronized(lock) {
             val provider = switchBackTarget() ?: return@synchronized DnsChange.NothingToSwitchBackTo
             val off = DnsSetting(PrivateDNSUtils.DNS_MODE_OFF, provider)
+            val previous = settings.read()
             settings.write(off)
-            DnsChange.Applied(off, scheduleLocked(provider, minutes))
+            val switchBackAt = scheduleLocked(provider, minutes)
+            ruleAfterChangeLocked(previous, off, switchBackScheduled = true, fromOtherApp = false)
+            DnsChange.Applied(off, switchBackAt)
         }
     }
 
@@ -108,30 +117,68 @@ class DnsController(
     }
 
     /**
-     * Runs the pending switch-back if it is due, otherwise re-arms its alarms. Used when an
-     * alarm fires, after a reboot (alarms are lost) or a force stop, and when the tile or app
-     * is shown, since the alarms may be late.
+     * Whether the Wi-Fi rule is holding Private DNS off, to turn it back on when the device
+     * leaves the network
+     */
+    fun heldOffByNetwork(): Boolean = synchronized(lock) { ruleStore.read().holding }
+
+    /**
+     * Brings the setting in line with the time and the network: runs the pending switch-back
+     * if it is due (otherwise re-arms its alarms) and applies the Wi-Fi rule, see
+     * [NetworkRule]. Both are decided together, so that a switch-back that comes due on a
+     * listed network waits until the device leaves it.
+     *
+     * Used when an alarm fires, when the network changed, after a reboot (alarms and network
+     * requests are lost) or a force stop, when the rule's options changed, and when the tile
+     * or app is shown, since any of the former may be late or missed.
      *
      * @return the applied setting if Private DNS was switched back on
      */
-    fun runDueSwitchBack(): DnsSetting? = synchronized(lock) {
-        val pending = switchBack.pending() ?: return null
-        if (pending.at > now()) {
-            // Not due yet, e.g. an old alarm after the user scheduled a new one
-            switchBack.rearm(pending)
+    fun reconcile(): DnsSetting? = synchronized(lock) {
+        val pending = switchBack.pending()
+        var dueProvider: String? = null
+        if (pending != null) {
+            if (pending.at > now()) {
+                // Not due yet, e.g. an old alarm after the user scheduled a new one
+                switchBack.rearm(pending)
+            } else {
+                switchBack.cancel()
+                dueProvider = pending.provider
+            }
+        }
+        val state = ruleStore.read()
+        val ruleInUse = ruleInUse()
+        if (dueProvider == null && !ruleInUse && state == NetworkRule.State()) {
+            watcher.update(watching = false, holding = false)
             return null
         }
-        switchBack.cancel()
-        if (!settings.hasPermission() || isPrivate(settings.read().mode)) return null
-        val setting = DnsSetting(PrivateDNSUtils.DNS_MODE_PRIVATE, pending.provider)
-        try {
-            settings.write(setting)
-        } catch (e: SecurityException) {
-            Log.w(TAG, "runDueSwitchBack: could not change settings", e)
+        if (!settings.hasPermission()) {
+            // Nothing can be changed. What is held off stays remembered for when it can.
+            watcher.update(ruleInUse, state.holding)
             return null
         }
-        Log.i(TAG, "switched back to ${pending.provider}")
-        setting
+        val ssid = if (ruleInUse) wifi.currentSsid() else null
+        val check = NetworkRule.check(state, ssid, isListed(ssid), settings.read(), dueProvider)
+        var newState = check.state
+        var switchedOn: DnsSetting? = null
+        if (check.write != null) {
+            try {
+                settings.write(check.write)
+                if (check.dropSwitchBack) switchBack.cancel()
+                if (isPrivate(check.write.mode)) {
+                    Log.i(TAG, "switched back to ${check.write.provider}")
+                    switchedOn = check.write
+                } else {
+                    Log.i(TAG, "turned off on a listed Wi-Fi network")
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "reconcile: could not change settings", e)
+                newState = state
+            }
+        }
+        if (newState != state) ruleStore.write(newState)
+        watcher.update(ruleInUse, newState.holding)
+        switchedOn
     }
 
     /** The label of the saved server with this hostname, or the hostname itself */
@@ -169,8 +216,37 @@ class DnsController(
 
                 AutoRevert.Decision.Keep -> null
             }
+            ruleAfterChangeLocked(
+                previous, next, decision is AutoRevert.Decision.Schedule, fromOtherApp
+            )
             DnsChange.Applied(next, switchBackAt)
         }
+    }
+
+    /** Whether the Wi-Fi rule is turned on and has networks to act on */
+    private fun ruleInUse() = preferences.wifiRuleEnabled && preferences.wifiRuleNetworks.isNotEmpty()
+
+    private fun isListed(ssid: String?) = ssid != null && ssid in preferences.wifiRuleNetworks
+
+    /**
+     * Updates what the Wi-Fi rule remembers after a change made through the app, see
+     * [NetworkRule.afterChange]. Call under [lock].
+     */
+    private fun ruleAfterChangeLocked(
+        previous: DnsSetting,
+        next: DnsSetting,
+        switchBackScheduled: Boolean,
+        fromOtherApp: Boolean,
+    ) {
+        val state = ruleStore.read()
+        val ruleInUse = ruleInUse()
+        if (!ruleInUse && state == NetworkRule.State()) return
+        val ssid = if (ruleInUse) wifi.currentSsid() else null
+        val newState = NetworkRule.afterChange(
+            state, ssid, isListed(ssid), previous, next, switchBackScheduled, fromOtherApp
+        )
+        if (newState != state) ruleStore.write(newState)
+        watcher.update(ruleInUse, newState.holding)
     }
 
     /** Stores and arms a switch-back to [provider], returns its deadline. Call under [lock]. */

@@ -5,8 +5,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import ru.karasevm.privatednstoggle.FakeAppPreferences
+import ru.karasevm.privatednstoggle.FakeNetworkRuleStore
+import ru.karasevm.privatednstoggle.FakeNetworkWatcher
 import ru.karasevm.privatednstoggle.FakeSwitchBackScheduler
 import ru.karasevm.privatednstoggle.FakeSystemDnsSettings
+import ru.karasevm.privatednstoggle.FakeWifiNetworkSource
 import ru.karasevm.privatednstoggle.data.DnsServerRepository
 import ru.karasevm.privatednstoggle.data.FakeDnsServerDao
 import ru.karasevm.privatednstoggle.model.DnsServer
@@ -29,6 +32,9 @@ class DnsControllerTest {
         ),
         preferences,
         switchBack,
+        FakeWifiNetworkSource(),
+        FakeNetworkRuleStore(),
+        FakeNetworkWatcher(),
         now = { now },
     )
 
@@ -51,7 +57,10 @@ class DnsControllerTest {
 
     @Test
     fun cycleWithoutEnabledServers() = runTest {
-        val empty = DnsController(settings, DnsServerRepository(FakeDnsServerDao()), preferences, switchBack) { now }
+        val empty = DnsController(
+            settings, DnsServerRepository(FakeDnsServerDao()), preferences, switchBack,
+            FakeWifiNetworkSource(), FakeNetworkRuleStore(), FakeNetworkWatcher(),
+        ) { now }
         settings.setting = DnsSetting(DNS_MODE_OFF, null)
         assertEquals(DnsChange.NoEnabledServer, empty.cycle())
     }
@@ -134,7 +143,7 @@ class DnsControllerTest {
         settings.setting = DnsSetting(DNS_MODE_OFF, "a.example")
         switchBack.stored = PendingSwitchBack(now, "b.example")
 
-        assertEquals(private("b.example"), controller.runDueSwitchBack())
+        assertEquals(private("b.example"), controller.reconcile())
 
         assertEquals(private("b.example"), settings.setting)
         assertNull(switchBack.stored)
@@ -145,7 +154,7 @@ class DnsControllerTest {
         settings.setting = DnsSetting(DNS_MODE_OFF, "a.example")
         switchBack.stored = PendingSwitchBack(now + 1, "b.example")
 
-        assertNull(controller.runDueSwitchBack())
+        assertNull(controller.reconcile())
 
         assertEquals(DnsSetting(DNS_MODE_OFF, "a.example"), settings.setting)
         assertEquals(now + 1, switchBack.armedAt)
@@ -156,7 +165,7 @@ class DnsControllerTest {
         settings.setting = private("a.example")
         switchBack.stored = PendingSwitchBack(now, "b.example")
 
-        assertNull(controller.runDueSwitchBack())
+        assertNull(controller.reconcile())
 
         assertEquals(private("a.example"), settings.setting)
         assertNull(switchBack.stored)
@@ -168,7 +177,7 @@ class DnsControllerTest {
         settings.permission = false
         switchBack.stored = PendingSwitchBack(now, "b.example")
 
-        assertNull(controller.runDueSwitchBack())
+        assertNull(controller.reconcile())
 
         assertNull(switchBack.stored)
         assertEquals(emptyList<DnsSetting>(), settings.writes)

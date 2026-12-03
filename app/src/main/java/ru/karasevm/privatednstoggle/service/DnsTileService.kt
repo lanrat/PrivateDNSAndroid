@@ -108,12 +108,11 @@ class DnsTileService : TileService() {
             controller.changes().collect { refreshTile() }
         }
         refreshTile()
-        // Run a switch-back whose alarm was delayed, then show the result
+        // Run a switch-back whose alarm was delayed and apply the Wi-Fi rule to a network
+        // change that was missed, then show the result
         scope.launch {
-            controller.runDueSwitchBack()?.let { setting ->
-                showSwitchedBackToast(setting)
-                withContext(Dispatchers.Main) { refreshTile() }
-            }
+            controller.reconcile()?.let { showSwitchedBackToast(it) }
+            withContext(Dispatchers.Main) { refreshTile() }
         }
     }
 
@@ -139,14 +138,20 @@ class DnsTileService : TileService() {
     }
 
     private suspend fun updateTileFromSettings() {
-        val (isPermissionGranted, setting, pendingAt) = withContext(Dispatchers.IO) {
-            Triple(controller.hasPermission(), controller.current(), controller.pendingSwitchBackAt())
+        val (isPermissionGranted, setting, switchBackSubtitle) = withContext(Dispatchers.IO) {
+            // While Private DNS is not on, show when it will be switched back on: at a time,
+            // or when leaving the Wi-Fi network it is turned off on
+            val pendingAt = controller.pendingSwitchBackAt()
+            val subtitle = when {
+                pendingAt != null ->
+                    getString(R.string.auto_revert_tile_subtitle, AutoRevert.formatTime(this@DnsTileService, pendingAt))
+
+                controller.heldOffByNetwork() -> getString(R.string.wifi_rule_tile_subtitle)
+                else -> null
+            }
+            Triple(controller.hasPermission(), controller.current(), subtitle)
         }
         val inactive = if (isPermissionGranted) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-        // While Private DNS is not on, show when it will be switched back on
-        val switchBackSubtitle = pendingAt?.let {
-            getString(R.string.auto_revert_tile_subtitle, AutoRevert.formatTime(this, it))
-        }
         when (setting.mode.lowercase()) {
             DNS_MODE_OFF -> setTile(
                 inactive, getString(R.string.dns_off), R.drawable.ic_off_black_24dp, switchBackSubtitle

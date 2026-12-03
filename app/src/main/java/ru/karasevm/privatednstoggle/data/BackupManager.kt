@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import ru.karasevm.privatednstoggle.model.DnsServer
 import ru.karasevm.privatednstoggle.util.AppPreferences
 import ru.karasevm.privatednstoggle.util.ServerValidation
+import ru.karasevm.privatednstoggle.util.WifiNames
 
 /**
  * Exports the servers and options as JSON, and imports them, also from the format of
@@ -22,6 +23,9 @@ class BackupManager(
         @SerialName("dns_servers") val dnsServers: List<DnsServer>,
         @SerialName("auto_mode") val autoMode: Int?,
         @SerialName("require_unlock") val requireUnlock: Boolean?,
+        // Missing in backups from versions before the Wi-Fi rule
+        @SerialName("wifi_rule_enabled") val wifiRuleEnabled: Boolean? = null,
+        @SerialName("wifi_rule_networks") val wifiRuleNetworks: List<String>? = null,
     )
 
     /** The format before the server list moved to Room: "label : server" entries, comma separated */
@@ -34,17 +38,25 @@ class BackupManager(
 
     /** Exports the saved servers (from the database) and the options as JSON */
     suspend fun export(): String = Json.encodeToString(
-        Backup(repository.allServers.first(), preferences.autoMode, preferences.requireUnlock)
+        Backup(
+            repository.allServers.first(),
+            preferences.autoMode,
+            preferences.requireUnlock,
+            preferences.wifiRuleEnabled,
+            preferences.wifiRuleNetworks.sorted(),
+        )
     )
 
     /**
      * Imports a backup made by [export] or by an older version. Servers that are already
-     * saved are skipped, so importing twice doesn't duplicate them.
+     * saved are skipped, so importing twice doesn't duplicate them. Wi-Fi networks are added
+     * to the saved ones. The caller applies the Wi-Fi rule afterwards, as it may have changed.
      *
      * @return false if [json] is not a backup, or it has servers but none is valid
      */
     suspend fun import(json: String): Boolean {
-        val (servers, autoMode, requireUnlock) = parse(json) ?: return false
+        val parsed = parse(json) ?: return false
+        val (servers, autoMode, requireUnlock) = parsed
         val valid = validServers(servers)
         if (valid.isEmpty() && servers.isNotEmpty()) {
             Log.w(TAG, "import: none of the ${servers.size} servers is valid")
@@ -53,14 +65,28 @@ class BackupManager(
         repository.insertAllIfAbsent(valid)
         autoMode?.let { preferences.autoMode = it }
         requireUnlock?.let { preferences.requireUnlock = it }
+        parsed.wifiRuleNetworks?.let {
+            preferences.wifiRuleNetworks = preferences.wifiRuleNetworks + WifiNames.valid(it)
+        }
+        parsed.wifiRuleEnabled?.let { preferences.wifiRuleEnabled = it }
         return true
     }
 
-    private data class Parsed(val servers: List<DnsServer>, val autoMode: Int?, val requireUnlock: Boolean?)
+    private data class Parsed(
+        val servers: List<DnsServer>,
+        val autoMode: Int?,
+        val requireUnlock: Boolean?,
+        val wifiRuleEnabled: Boolean? = null,
+        val wifiRuleNetworks: List<String>? = null,
+    )
 
     private fun parse(json: String): Parsed? {
         runCatching { jsonParser.decodeFromString<Backup>(json) }
-            .onSuccess { return Parsed(it.dnsServers, it.autoMode, it.requireUnlock) }
+            .onSuccess {
+                return Parsed(
+                    it.dnsServers, it.autoMode, it.requireUnlock, it.wifiRuleEnabled, it.wifiRuleNetworks
+                )
+            }
             .onFailure { Log.i(TAG, "parse: not a current backup, trying the legacy format", it) }
         runCatching { jsonParser.decodeFromString<LegacyBackup>(json) }
             .onSuccess {

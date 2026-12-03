@@ -2,12 +2,16 @@ package ru.karasevm.privatednstoggle
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import ru.karasevm.privatednstoggle.dns.NetworkRuleStore
+import ru.karasevm.privatednstoggle.dns.NetworkWatcher
 import ru.karasevm.privatednstoggle.dns.PendingSwitchBack
 import ru.karasevm.privatednstoggle.dns.SwitchBackScheduler
 import ru.karasevm.privatednstoggle.dns.SystemDnsSettings
+import ru.karasevm.privatednstoggle.dns.WifiNetworkSource
 import ru.karasevm.privatednstoggle.util.AppPreferences
 import ru.karasevm.privatednstoggle.util.AutoRevert
 import ru.karasevm.privatednstoggle.util.DnsSetting
+import ru.karasevm.privatednstoggle.util.NetworkRule
 import ru.karasevm.privatednstoggle.util.PrivateDNSUtils
 
 /** In-memory system setting; writes behave like PrivateDNSUtils.applyDnsSetting */
@@ -39,7 +43,32 @@ class FakeAppPreferences(
     override var allowExternalControl: Boolean = false,
     override var autoRevertEnabled: Boolean = false,
     override var autoRevertMinutes: Int = AutoRevert.DEFAULT_MINUTES,
+    override var wifiRuleEnabled: Boolean = false,
+    override var wifiRuleNetworks: Set<String> = emptySet(),
 ) : AppPreferences
+
+/** The Wi-Fi network the device is on; null for none or unknown */
+class FakeWifiNetworkSource(var ssid: String? = null) : WifiNetworkSource {
+    override fun currentSsid() = ssid
+}
+
+class FakeNetworkRuleStore(var state: NetworkRule.State = NetworkRule.State()) : NetworkRuleStore {
+    override fun read() = state
+    override fun write(state: NetworkRule.State) {
+        this.state = state
+    }
+}
+
+/** Records the last [update] */
+class FakeNetworkWatcher : NetworkWatcher {
+    var watching: Boolean? = null
+    var holding: Boolean? = null
+
+    override fun update(watching: Boolean, holding: Boolean) {
+        this.watching = watching
+        this.holding = holding
+    }
+}
 
 class FakeSwitchBackScheduler : SwitchBackScheduler {
     var stored: PendingSwitchBack? = null
