@@ -1,11 +1,16 @@
 name: Release
 
-# Releasing only needs a tag named vMAJOR.MINOR.PATCH on the commit to release, e.g.
-#   git tag -a v1.13.0 -m "What changed" && git push origin v1.13.0
+# Releasing only needs a tag named vMAJOR.MINOR.PATCH on the commit to release. There are two
+# ways to make one:
+#  - On GitHub: Actions > Release > Run workflow, on the default branch, with the version
+#    (e.g. 1.13.0) and, if you like, a line about what changed. This creates the tag on the
+#    branch's latest commit, but only pushes it once the APK is built and signed, so a
+#    failed run leaves nothing behind and can simply be run again.
+#  - With git: git tag -a v1.13.0 -m "What changed" && git push origin v1.13.0
 # The app's versionName and versionCode come from the tag (see app/build.gradle.kts). This
 # tests, builds and signs the APK, then publishes a GitHub release with it. The release notes
-# are the tag's message, followed by notes GitHub generates from the changes since the last
-# release.
+# are what changed (the tag's message), followed by notes GitHub generates from the changes
+# since the last release.
 #
 # Signing needs these repository secrets (Settings > Secrets and variables > Actions):
 #   RELEASE_KEYSTORE_BASE64  the keystore file, base64 encoded (base64 -w0 release.jks)
@@ -17,6 +22,18 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 1.13.0"
+        required: true
+        type: string
+      notes:
+        description: "What changed (shown at the top of the release notes)"
+        required: false
+        type: string
+
+run-name: Release ${{ inputs.version || github.ref_name }}
 
 permissions:
   contents: write
@@ -41,13 +58,50 @@ jobs:
           # The version comes from the tags (see app/build.gradle.kts)
           fetch-depth: 0
 
+      # The tag pushed, or for a manual run the tag to make. Inputs only reach the script
+      # through the environment, never as part of its text.
       - name: Check the tag
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          NOTES_INPUT: ${{ inputs.notes }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME is not of the form vMAJOR.MINOR.PATCH"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            tag="v${VERSION_INPUT#v}"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $tag is not of the form vMAJOR.MINOR.PATCH"
             exit 1
           fi
-          echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+              echo "::error::Releases are made from $DEFAULT_BRANCH, not from $GITHUB_REF_NAME"
+              exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              # Fine when running again after the tag was pushed but publishing failed
+              if [ "$(git rev-parse "$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+                echo "::error::The tag $tag already exists, on another commit"
+                exit 1
+              fi
+            else
+              # The versionCode comes from the version and has to grow
+              latest=$(git tag -l 'v[0-9]*' | sort -V | tail -n 1)
+              if [ -n "$latest" ] && [ "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n 1)" != "$tag" ]; then
+                echo "::error::$tag is not newer than the latest release, $latest"
+                exit 1
+              fi
+              git config user.name "$GITHUB_ACTOR"
+              git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
+              # Only here for now, so the build takes its version from it. It is pushed in
+              # "Publish release", once there is an APK to go with it.
+              git tag -a "$tag" -m "${NOTES_INPUT:-Release ${tag#v}}"
+            fi
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${tag#v}" >> "$GITHUB_ENV"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -104,14 +158,23 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_INPUT: ${{ inputs.notes }}
         run: |
-          # The tag's message, if it is an annotated tag; GitHub's generated notes follow it.
-          # Fetched again to be sure to have the tag's own object, which holds the message.
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          notes=""
-          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ]; then
-            notes=$(git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$GITHUB_REF_NAME")
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # The tag made in "Check the tag". Pushed with this workflow's own token, which
+            # doesn't start the workflow a second time.
+            git push origin "refs/tags/$TAG"
+            notes="$NOTES_INPUT"
+          else
+            # The tag's message, if it is an annotated tag. Fetched again to be sure to have
+            # the tag's own object, which holds the message.
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            notes=""
+            if [ "$(git cat-file -t "$TAG")" = tag ]; then
+              notes=$(git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$TAG")
+            fi
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes "$notes" --generate-notes \
+          # GitHub's generated notes follow what changed
+          gh release create "$TAG" --verify-tag \
+            --title "$TAG" --notes "$notes" --generate-notes \
             "$APK" "$APK.sha256"
