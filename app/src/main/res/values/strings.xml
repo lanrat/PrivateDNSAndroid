@@ -114,5 +114,11 @@
     <string name="wifi_rule_permission_message">Android only tells apps the name of the Wi-Fi network if they have the location permission, set to “Allow all the time”, and Location is turned on.\n\nThe app only reads the network name. It doesn\'t use your location, and nothing leaves your device.</string>
     <string name="wifi_rule_warning_permission">The location permission must be set to “Allow all the time” for this to work. Tap to open the app\'s settings.</string>
     <string name="wifi_rule_warning_location">Location is turned off, so the Wi-Fi network\'s name can\'t be read. Tap to open the location settings.</string>
+    <!-- Android 9, which has no “Allow all the time” choice -->
+    <string name="wifi_rule_warning_permission_legacy">The location permission is needed for this to work. Tap to open the app\'s settings.</string>
+    <!-- Warnings on the main screen while the Wi-Fi option is on but cannot work -->
+    <string name="wifi_rule_banner_permission">Private DNS is not being turned off on your chosen Wi-Fi networks: the location permission must be set to “Allow all the time”. Tap to open the app\'s settings.</string>
+    <string name="wifi_rule_banner_permission_legacy">Private DNS is not being turned off on your chosen Wi-Fi networks: the location permission is needed. Tap to open the app\'s settings.</string>
+    <string name="wifi_rule_banner_location">Private DNS is not being turned off on your chosen Wi-Fi networks: Location is turned off, so the network\'s name can\'t be read. Tap to open the location settings.</string>
     <string name="wifi_rule_tile_subtitle">Off on this Wi-Fi</string>
 </resources>

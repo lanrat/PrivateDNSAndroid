@@ -24,6 +24,24 @@
 
     </com.google.android.material.appbar.AppBarLayout>
 
+    <!-- Shown while "turn off on chosen Wi-Fi networks" is on but the Wi-Fi name can't be
+         read; opens the settings to fix it. See WifiRuleAccess. -->
+    <TextView
+        android:id="@+id/wifiRuleBanner"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="?attr/colorErrorContainer"
+        android:foreground="?attr/selectableItemBackground"
+        android:minHeight="48dp"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp"
+        android:textColor="?attr/colorOnErrorContainer"
+        android:textSize="14sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/topAppBarLayout" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerView"
         android:layout_width="0dp"
@@ -32,7 +50,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/topAppBarLayout" />
+        app:layout_constraintTop_toBottomOf="@+id/wifiRuleBanner" />
 
     <TextView
         android:id="@+id/empty_view"

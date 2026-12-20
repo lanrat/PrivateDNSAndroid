@@ -2,12 +2,8 @@ package ru.karasevm.privatednstoggle.ui
 
 import android.Manifest
 import android.app.Dialog
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
-import android.util.Log
 import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.children
@@ -193,31 +189,14 @@ class OptionsDialogFragment : DialogFragment() {
     /** While the rule is on but can't work, says what is missing */
     private fun updateWifiRuleWarning() {
         val binding = _binding ?: return
-        val warning = when {
-            !sharedPreferences.wifiRuleEnabled -> null
-            !wifi.hasPermission() -> R.string.wifi_rule_warning_permission
-            !wifi.isLocationEnabled() -> R.string.wifi_rule_warning_location
-            else -> null
-        }
-        binding.wifiRuleWarning.visibility = if (warning == null) View.GONE else View.VISIBLE
-        if (warning != null) binding.wifiRuleWarning.setText(warning)
+        val problem = WifiRuleAccess.problem(context ?: return)
+        binding.wifiRuleWarning.visibility = if (problem == null) View.GONE else View.VISIBLE
+        if (problem != null) binding.wifiRuleWarning.setText(WifiRuleAccess.optionWarning(problem))
     }
 
     /** Opens the system settings where what [updateWifiRuleWarning] reports can be fixed */
     private fun openSettingsForWifiRule() {
-        val intent = if (!wifi.hasPermission()) {
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", requireContext().packageName, null)
-            )
-        } else {
-            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-        }
-        runCatching { startActivity(intent) }
-            .onFailure { Log.w(TAG, "openSettingsForWifiRule: no settings screen for $intent", it) }
-    }
-
-    private companion object {
-        const val TAG = "OptionsDialogFragment"
+        val context = requireContext()
+        WifiRuleAccess.problem(context)?.let { WifiRuleAccess.openSettings(context, it) }
     }
 }

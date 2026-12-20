@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -109,6 +110,30 @@ class MainScreenInstrumentedTest {
         }
         // The dialog's first line; later ones may be below the fold on small screens
         assertNotNull(device.wait(Until.findObject(By.textStartsWith("Choose which options")), 5_000))
+    }
+
+    @Test
+    fun warnsWhileTheWifiOptionCannotReadTheNetworkName() {
+        val preferences = Device.context.app.preferences
+        // The app under test is installed without the location permission
+        assumeFalse(Device.context.app.wifiNetworkSource.hasPermission())
+        try {
+            preferences.wifiRuleEnabled = true
+            ActivityScenario.launch(MainActivity::class.java).use {
+                val banner = device.wait(Until.findObject(By.res(Device.packageName, "wifiRuleBanner")), 10_000)
+                assertNotNull(banner)
+                assertTrue(banner.text, banner.text.startsWith("Private DNS is not being turned off"))
+                // The list is still there, below the warning
+                assertNotNull(device.findObject(By.text("Google")))
+                Device.screenshot("wifi-banner")
+
+                // Follows the option without leaving the screen
+                preferences.wifiRuleEnabled = false
+                assertTrue(device.wait(Until.gone(By.res(Device.packageName, "wifiRuleBanner")), 5_000))
+            }
+        } finally {
+            preferences.wifiRuleEnabled = false
+        }
     }
 
     @Test

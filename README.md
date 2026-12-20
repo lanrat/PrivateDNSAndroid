@@ -50,7 +50,7 @@ Turn on **"Turn Private DNS off on chosen Wi-Fi networks"** in the app's Options
 - If the setting is changed outside the app while it is turned off this way (in the system settings, or by another app through this one), that change is kept.
 - Networks are recognised by name only, so any network with the same name counts.
 
-Android treats the name of the Wi-Fi network as location data. The option therefore needs the location permission set to **"Allow all the time"** (the app mostly isn't open when the network changes) and Location to be turned on; the app asks for it when you turn the option on. Only the network name is read, see the [privacy policy](PRIVACY.md). Whenever the name can't be read, the network counts as not listed, so Private DNS is on rather than off. With adb the permissions can also be granted like this:
+Android treats the name of the Wi-Fi network as location data. The option therefore needs the location permission set to **"Allow all the time"** (the app mostly isn't open when the network changes) and Location to be turned on; the app asks for it when you turn the option on. Only the network name is read, see the [privacy policy](PRIVACY.md). Whenever the name can't be read, the network counts as not listed, so Private DNS is on rather than off. While the option is on but the permission is missing or Location is off, the app says so at the top of its main screen and next to the option; tapping the warning opens the settings to fix it. With adb the permissions can also be granted like this:
 ```
 ./adb shell pm grant com.vorsk.privatednstoggle android.permission.ACCESS_FINE_LOCATION
 ./adb shell pm grant com.vorsk.privatednstoggle android.permission.ACCESS_BACKGROUND_LOCATION
