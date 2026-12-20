@@ -4,6 +4,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import kotlinx.coroutines.runBlocking
@@ -11,6 +12,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -18,6 +21,7 @@ import org.junit.runner.RunWith
 import ru.karasevm.privatednstoggle.Device
 import ru.karasevm.privatednstoggle.FailureEvidenceRule
 import ru.karasevm.privatednstoggle.PrivateDnsSettingsRule
+import ru.karasevm.privatednstoggle.app
 import ru.karasevm.privatednstoggle.model.DnsServer
 
 /** The app's screens, with screenshots for review; the status icons need internet access */
@@ -67,11 +71,13 @@ class MainScreenInstrumentedTest {
         val done = Device.waitUntil(45_000) {
             countWithDescription("Working") >= 2 && countWithDescription("Not working") >= 1
         }
-        assertTrue(
+        if (done) return
+        // Only read for the message: the list may change meanwhile, which makes reading throw
+        val shown = runCatching {
             "statuses: ${device.findObjects(By.res(Device.packageName, "statusIcon")).map { it.contentDescription }}" +
-                ", descriptions: ${device.findObjects(By.descContains(" ")).map { it.contentDescription }}",
-            done
-        )
+                ", descriptions: ${device.findObjects(By.descContains(" ")).map { it.contentDescription }}"
+        }.getOrElse { "could not be read: $it" }
+        fail(shown)
     }
 
     @Test
@@ -87,18 +93,83 @@ class MainScreenInstrumentedTest {
             Device.screenshot("status-details")
             device.pressBack()
 
-            // Options dialog, from the toolbar or, on narrow screens, the overflow menu
-            val options = device.findObject(By.desc("Options"))
-            if (options != null) {
-                options.click()
-            } else {
-                device.findObject(By.desc("More options")).click()
-                device.wait(Until.findObject(By.text("Options")), 5_000).click()
-            }
-            // The dialog's first line; later ones may be below the fold on small screens
-            assertNotNull(device.wait(Until.findObject(By.textStartsWith("Choose which options")), 5_000))
+            openOptions()
             Device.screenshot("options")
             device.pressBack()
+        }
+    }
+
+    /** Opens the options dialog, from the toolbar or, on narrow screens, the overflow menu */
+    private fun openOptions() {
+        val options = device.findObject(By.desc("Options"))
+        if (options != null) {
+            options.click()
+        } else {
+            device.findObject(By.desc("More options")).click()
+            device.wait(Until.findObject(By.text("Options")), 5_000).click()
+        }
+        // The dialog's first line; later ones may be below the fold on small screens
+        assertNotNull(device.wait(Until.findObject(By.textStartsWith("Choose which options")), 5_000))
+    }
+
+    @Test
+    fun warnsWhileTheWifiOptionCannotReadTheNetworkName() {
+        val preferences = Device.context.app.preferences
+        // The app under test is installed without the location permission
+        assumeFalse(Device.context.app.wifiNetworkSource.hasPermission())
+        try {
+            preferences.wifiRuleEnabled = true
+            ActivityScenario.launch(MainActivity::class.java).use {
+                val banner = device.wait(Until.findObject(By.res(Device.packageName, "wifiRuleBanner")), 10_000)
+                assertNotNull(banner)
+                assertTrue(banner.text, banner.text.startsWith("Private DNS is not being turned off"))
+                // The list is still there, below the warning
+                assertNotNull(device.findObject(By.text("Google")))
+                Device.screenshot("wifi-banner")
+
+                // Follows the option without leaving the screen
+                preferences.wifiRuleEnabled = false
+                assertTrue(device.wait(Until.gone(By.res(Device.packageName, "wifiRuleBanner")), 5_000))
+            }
+        } finally {
+            preferences.wifiRuleEnabled = false
+        }
+    }
+
+    @Test
+    fun wifiNetworksCanBeAddedAndRemoved() {
+        val preferences = Device.context.app.preferences
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                assertNotNull(device.wait(Until.findObject(By.text("Google")), 10_000))
+                openOptions()
+                // The last option, below the fold on small screens
+                val networksButton = device.findObject(By.clazz("android.widget.ScrollView"))
+                    .scrollUntil(Direction.DOWN, Until.findObject(By.text("Choose Wi-Fi networks")))
+                assertNotNull(networksButton)
+                assertNotNull(device.findObject(By.textStartsWith("Turn Private DNS off on chosen")))
+                Device.screenshot("options-wifi")
+
+                networksButton.click()
+                assertNotNull(device.wait(Until.findObject(By.text("No networks added")), 5_000))
+
+                // An empty name is refused
+                device.findObject(By.res(Device.packageName, "addButton")).click()
+                assertNotNull(device.wait(Until.findObject(By.text("Not a valid network name")), 5_000))
+
+                device.findObject(By.res(Device.packageName, "nameInput")).text = "Home Wi-Fi"
+                device.findObject(By.res(Device.packageName, "addButton")).click()
+                assertTrue(Device.waitUntil { preferences.wifiRuleNetworks == setOf("Home Wi-Fi") })
+                assertNotNull(device.wait(Until.findObject(By.text("Home Wi-Fi")), 5_000))
+                assertTrue(device.wait(Until.gone(By.text("No networks added")), 5_000))
+                Device.screenshot("wifi-networks")
+
+                device.findObject(By.desc("Remove Home Wi-Fi")).click()
+                assertTrue(Device.waitUntil { preferences.wifiRuleNetworks.isEmpty() })
+                assertNotNull(device.wait(Until.findObject(By.text("No networks added")), 5_000))
+            }
+        } finally {
+            preferences.wifiRuleNetworks = emptySet()
         }
     }
 
@@ -110,7 +181,7 @@ class MainScreenInstrumentedTest {
             val group = device.wait(Until.findObject(By.res(Device.packageName, "suggestionGroup")), 5_000)
             assertNotNull(group)
             // Google and Cloudflare are saved in setUp
-            assertEquals(listOf("Quad9", "AdGuard", "Mullvad"), group.children.map { it.text })
+            assertEquals(listOf("Quad9", "AdGuard"), group.children.map { it.text })
             Device.screenshot("add-server")
 
             group.findObject(By.text("Quad9")).click()

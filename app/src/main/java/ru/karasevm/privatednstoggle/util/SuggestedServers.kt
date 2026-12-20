@@ -13,7 +13,6 @@ object SuggestedServers {
         Suggestion("Google", "dns.google"),
         Suggestion("Quad9", "dns.quad9.net"),
         Suggestion("AdGuard", "dns.adguard-dns.com"),
-        Suggestion("Mullvad", "dns.mullvad.net"),
     )
 
     /** The suggestions not in [saved], compared ignoring case like the database does */

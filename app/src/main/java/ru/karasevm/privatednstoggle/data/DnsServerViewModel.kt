@@ -5,8 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.karasevm.privatednstoggle.PrivateDNSApp
 import ru.karasevm.privatednstoggle.dns.DnsController
 import ru.karasevm.privatednstoggle.dns.ServerProbe
@@ -95,7 +97,10 @@ class DnsServerViewModel(
 
     /** Imports a backup, see [BackupManager.import]; [onResult] gets whether it worked */
     fun importJson(json: String, onResult: (success: Boolean) -> Unit) = viewModelScope.launch {
-        onResult(backupManager.import(json))
+        val success = backupManager.import(json)
+        // The backup may have turned the Wi-Fi rule on or changed its networks
+        if (success) withContext(Dispatchers.IO) { dnsController.reconcile() }
+        onResult(success)
     }
 }
 

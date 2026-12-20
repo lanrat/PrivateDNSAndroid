@@ -34,6 +34,42 @@ class BackupManagerTest {
     }
 
     @Test
+    fun wifiRuleRoundTrip() = runTest {
+        val sourcePrefs = FakeAppPreferences(wifiRuleEnabled = true, wifiRuleNetworks = setOf("Home", "Work"))
+        val json = BackupManager(DnsServerRepository(FakeDnsServerDao()), sourcePrefs).export()
+
+        val targetPrefs = FakeAppPreferences(wifiRuleNetworks = setOf("Cabin"))
+        assertTrue(BackupManager(DnsServerRepository(FakeDnsServerDao()), targetPrefs).import(json))
+
+        // Added to the saved networks
+        assertEquals(setOf("Cabin", "Home", "Work"), targetPrefs.wifiRuleNetworks)
+        assertTrue(targetPrefs.wifiRuleEnabled)
+    }
+
+    @Test
+    fun backupsWithoutTheWifiRuleLeaveItAlone() = runTest {
+        val prefs = FakeAppPreferences(wifiRuleEnabled = true, wifiRuleNetworks = setOf("Home"))
+        val json = """{"dns_servers":[{"server":"a.example"}],"auto_mode":1,"require_unlock":false}"""
+
+        assertTrue(BackupManager(DnsServerRepository(FakeDnsServerDao()), prefs).import(json))
+
+        assertEquals(setOf("Home"), prefs.wifiRuleNetworks)
+        assertTrue(prefs.wifiRuleEnabled)
+    }
+
+    @Test
+    fun importDropsNamesThatCantBeAWifiNetwork() = runTest {
+        val prefs = FakeAppPreferences()
+        val json = """{"dns_servers":[],"auto_mode":null,"require_unlock":null,"wifi_rule_enabled":false,""" +
+            """"wifi_rule_networks":["Home","","${"x".repeat(33)}"]}"""
+
+        assertTrue(BackupManager(DnsServerRepository(FakeDnsServerDao()), prefs).import(json))
+
+        assertEquals(setOf("Home"), prefs.wifiRuleNetworks)
+        assertFalse(prefs.wifiRuleEnabled)
+    }
+
+    @Test
     fun importsTheLegacyFormat() = runTest {
         val dao = FakeDnsServerDao()
         val prefs = FakeAppPreferences(autoMode = PrivateDNSUtils.AUTO_MODE_OPTION_AUTO)

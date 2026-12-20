@@ -12,6 +12,8 @@ object PreferenceHelper {
     const val ALLOW_EXTERNAL_CONTROL = "allow_external_control"
     const val AUTO_REVERT_ENABLED = "auto_revert_enabled"
     const val AUTO_REVERT_MINUTES = "auto_revert_minutes"
+    const val WIFI_RULE_ENABLED = "wifi_rule_enabled"
+    const val WIFI_RULE_NETWORKS = "wifi_rule_networks"
 
     fun defaultPreference(context: Context): SharedPreferences =
         context.getSharedPreferences("app_prefs", 0)
@@ -86,5 +88,22 @@ object PreferenceHelper {
             editMe {
                 it.put(AUTO_REVERT_MINUTES to value)
             }
+        }
+
+    /** Whether to turn Private DNS off on the Wi-Fi networks in [wifiRuleNetworks] */
+    var SharedPreferences.wifiRuleEnabled
+        get() = getBoolean(WIFI_RULE_ENABLED, false)
+        set(value) {
+            editMe {
+                it.put(WIFI_RULE_ENABLED to value)
+            }
+        }
+
+    /** Names (SSIDs) of the Wi-Fi networks on which Private DNS is turned off */
+    var SharedPreferences.wifiRuleNetworks: Set<String>
+        // A copy: the set SharedPreferences returns must not be changed or stored back
+        get() = getStringSet(WIFI_RULE_NETWORKS, null)?.toSet().orEmpty()
+        set(value) {
+            edit { putStringSet(WIFI_RULE_NETWORKS, value.toSet()) }
         }
 }

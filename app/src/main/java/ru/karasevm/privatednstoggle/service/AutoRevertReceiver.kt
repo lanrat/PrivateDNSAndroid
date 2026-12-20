@@ -11,8 +11,9 @@ import ru.karasevm.privatednstoggle.app
 import ru.karasevm.privatednstoggle.ui.showSwitchedBackToast
 
 /**
- * Carries out the pending switch-back (see [ru.karasevm.privatednstoggle.dns.DnsController.runDueSwitchBack]) when its alarm fires, and restores the
- * alarm after a reboot or app update, which clear alarms.
+ * Carries out the pending switch-back (see [ru.karasevm.privatednstoggle.dns.DnsController.reconcile])
+ * when its alarm fires, and after a reboot or app update, which clear alarms and network
+ * requests, restores the alarm and what watches the network for the Wi-Fi rule.
  */
 class AutoRevertReceiver : BroadcastReceiver() {
 
@@ -29,7 +30,7 @@ class AutoRevertReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 // Checks the deadline, so an outdated alarm just re-arms the current one
-                context.app.dnsController.runDueSwitchBack()?.let { context.showSwitchedBackToast(it) }
+                context.app.dnsController.reconcile()?.let { context.showSwitchedBackToast(it) }
             } finally {
                 pendingResult.finish()
             }

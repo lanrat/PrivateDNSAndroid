@@ -14,11 +14,15 @@ import ru.karasevm.privatednstoggle.data.DnsServerRepository
 import ru.karasevm.privatednstoggle.data.LegacyServerMigration
 import ru.karasevm.privatednstoggle.data.database.DnsServerRoomDatabase
 import ru.karasevm.privatednstoggle.dns.AlarmSwitchBackScheduler
+import ru.karasevm.privatednstoggle.dns.AndroidNetworkWatcher
 import ru.karasevm.privatednstoggle.dns.AndroidSystemDnsSettings
+import ru.karasevm.privatednstoggle.dns.AndroidWifiNetworkSource
 import ru.karasevm.privatednstoggle.dns.DnsController
 import ru.karasevm.privatednstoggle.dns.DotServerProbe
 import ru.karasevm.privatednstoggle.dns.NetworkDnsResolver
+import ru.karasevm.privatednstoggle.dns.PrefsNetworkRuleStore
 import ru.karasevm.privatednstoggle.dns.ServerProbe
+import ru.karasevm.privatednstoggle.ui.showSwitchedBackToast
 import ru.karasevm.privatednstoggle.util.AppPreferences
 import ru.karasevm.privatednstoggle.util.PreferenceHelper
 import ru.karasevm.privatednstoggle.util.SharedAppPreferences
@@ -36,16 +40,33 @@ class PrivateDNSApp : Application() {
     val preferences: AppPreferences by lazy {
         SharedAppPreferences(PreferenceHelper.defaultPreference(this))
     }
+    val wifiNetworkSource by lazy { AndroidWifiNetworkSource(this) }
+    val networkWatcher by lazy { AndroidNetworkWatcher(this) }
     val dnsController by lazy {
         DnsController(
             AndroidSystemDnsSettings(this),
             repository,
             preferences,
-            AlarmSwitchBackScheduler(this)
+            AlarmSwitchBackScheduler(this),
+            wifiNetworkSource,
+            PrefsNetworkRuleStore(this),
+            networkWatcher,
         )
     }
     val backupManager by lazy { BackupManager(repository, preferences) }
     val serverProbe: ServerProbe by lazy { DotServerProbe(NetworkDnsResolver(this)) }
+
+    /**
+     * Applies the timed switch-back and the Wi-Fi rule in the background, see
+     * [DnsController.reconcile]; e.g. after the rule's options changed. Finishes even if the
+     * screen that asked for it is closed meanwhile.
+     */
+    fun reconcileSoon() {
+        appScope.launch {
+            runCatching { dnsController.reconcile()?.let { showSwitchedBackToast(it) } }
+                .onFailure { Log.e("PrivateDNSApp", "Applying the Wi-Fi rule failed", it) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -5,6 +5,7 @@ import android.content.ClipDescription.MIMETYPE_TEXT_PLAIN
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -41,6 +42,7 @@ import ru.karasevm.privatednstoggle.dns.ProbeResult
 import ru.karasevm.privatednstoggle.dns.ServerStatus
 import ru.karasevm.privatednstoggle.dns.ServerStatusTracker
 import ru.karasevm.privatednstoggle.model.DnsServer
+import ru.karasevm.privatednstoggle.util.PreferenceHelper
 import java.io.IOException
 import kotlin.math.roundToInt
 
@@ -57,6 +59,12 @@ class MainActivity : AppCompatActivity(), AddServerDialogFragment.NoticeDialogLi
     private lateinit var adapter: ServerListRecyclerAdapter
     private lateinit var clipboard: ClipboardManager
     private val dnsServerViewModel: DnsServerViewModel by viewModels { DnsServerViewModelFactory(app) }
+
+    // Updates the banner when the option is switched in the options dialog or by an import,
+    // which don't pause this screen. A field, as SharedPreferences holds listeners weakly.
+    private val wifiRuleListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == PreferenceHelper.WIFI_RULE_ENABLED) updateWifiRuleBanner()
+    }
 
     // Like the platform contracts, but only offering files that can be opened as a stream
     private val exportFileLauncher =
@@ -97,13 +105,34 @@ class MainActivity : AppCompatActivity(), AddServerDialogFragment.NoticeDialogLi
         dnsServerViewModel.allServers.value?.let { servers ->
             dnsServerViewModel.testServers(servers.map { it.server }, maxAgeMs = RETEST_AFTER_MS)
         }
+        PreferenceHelper.defaultPreference(this).registerOnSharedPreferenceChangeListener(wifiRuleListener)
+    }
+
+    override fun onStop() {
+        PreferenceHelper.defaultPreference(this).unregisterOnSharedPreferenceChangeListener(wifiRuleListener)
+        super.onStop()
+    }
+
+    /**
+     * While "turn off on chosen Wi-Fi networks" is on but the Wi-Fi name can't be read, says
+     * so at the top of the screen; a tap opens the settings to fix it.
+     */
+    private fun updateWifiRuleBanner() {
+        val problem = WifiRuleAccess.problem(this)
+        binding.wifiRuleBanner.visibility = if (problem == null) View.GONE else View.VISIBLE
+        if (problem == null) return
+        binding.wifiRuleBanner.setText(WifiRuleAccess.bannerWarning(problem))
+        binding.wifiRuleBanner.setOnClickListener { WifiRuleAccess.openSettings(this, problem) }
     }
 
     override fun onResume() {
         super.onResume()
-        // Run a switch-back whose alarm was delayed
+        // Also after returning from the settings or a permission prompt
+        updateWifiRuleBanner()
+        // Run a switch-back whose alarm was delayed, and apply the Wi-Fi rule to a network
+        // change that was missed
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { app.dnsController.runDueSwitchBack() }
+            withContext(Dispatchers.IO) { app.dnsController.reconcile() }
                 ?.let { showSwitchedBackToast(it) }
         }
     }
@@ -267,6 +296,8 @@ class MainActivity : AppCompatActivity(), AddServerDialogFragment.NoticeDialogLi
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Location may have been switched in the quick settings, which doesn't pause the screen
+        if (hasFocus) updateWifiRuleBanner()
         if (!hasFocus) {
             // Only offer pasting when the clipboard holds text
             binding.topAppBar.menu.findItem(R.id.import_settings_clipboard).isEnabled =
