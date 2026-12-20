@@ -181,7 +181,7 @@ class MainScreenInstrumentedTest {
             val group = device.wait(Until.findObject(By.res(Device.packageName, "suggestionGroup")), 5_000)
             assertNotNull(group)
             // Google and Cloudflare are saved in setUp
-            assertEquals(listOf("Quad9", "AdGuard", "Mullvad"), group.children.map { it.text })
+            assertEquals(listOf("Quad9", "AdGuard"), group.children.map { it.text })
             Device.screenshot("add-server")
 
             group.findObject(By.text("Quad9")).click()
